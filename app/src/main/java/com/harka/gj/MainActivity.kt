@@ -2,26 +2,38 @@ package com.harka.gj
 
 import android.app.Activity
 import android.os.Bundle
+import android.graphics.Color
+import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
-import android.graphics.Color
-import android.graphics.Typeface
+import android.widget.*
+import android.app.AlertDialog
+import java.net.URLEncoder
 
 class MainActivity : Activity() {
 
-    private lateinit var webView: WebView
+    private data class BrowserTab(
+        val webView: WebView,
+        var title: String = "New Tab"
+    )
+
+    private val tabs = mutableListOf<BrowserTab>()
+    private var activeIndex = 0
+
     private lateinit var addressBar: EditText
     private lateinit var progressBar: ProgressBar
     private lateinit var pageTitle: TextView
+    private lateinit var tabCount: TextView
+    private lateinit var webContainer: FrameLayout
+
+    private val homeUrl = "https://www.google.com"
+
+    private val activeWebView: WebView?
+        get() = tabs.getOrNull(activeIndex)?.webView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,7 +48,7 @@ class MainActivity : Activity() {
 
         val header = TextView(this).apply {
             text = "HARKA GJ Browser"
-            textSize = 20f
+            textSize = 21f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER_VERTICAL
@@ -56,13 +68,29 @@ class MainActivity : Activity() {
 
         val addressRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(10, 4, 10, 4)
+            setPadding(8, 4, 8, 4)
             addView(addressBar, LinearLayout.LayoutParams(0, 52, 1f))
             addView(makeButton("GO") { loadAddress() })
         }
 
-        progressBar = ProgressBar(this, null,
-            android.R.attr.progressBarStyleHorizontal).apply {
+        val tabControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(makeButton("+ TAB") { createTab(homeUrl) })
+            addView(makeButton("TABS") { showTabs() })
+            addView(makeButton("CLOSE") { closeCurrentTab() })
+        }
+
+        tabCount = TextView(this).apply {
+            text = "Tabs: 0"
+            textSize = 12f
+            setTextColor(Color.LTGRAY)
+            setPadding(12, 5, 12, 5)
+        }
+
+        progressBar = ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
             max = 100
             visibility = View.GONE
         }
@@ -72,109 +100,265 @@ class MainActivity : Activity() {
             textSize = 12f
             setTextColor(Color.LTGRAY)
             setPadding(12, 5, 12, 5)
+            maxLines = 1
         }
 
         val navigation = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+
             addView(makeButton("BACK") {
-                if (webView.canGoBack()) webView.goBack()
+                activeWebView?.let {
+                    if (it.canGoBack()) it.goBack()
+                }
             })
+
             addView(makeButton("NEXT") {
-                if (webView.canGoForward()) webView.goForward()
+                activeWebView?.let {
+                    if (it.canGoForward()) it.goForward()
+                }
             })
-            addView(makeButton("RELOAD") { webView.reload() })
+
+            addView(makeButton("RELOAD") {
+                activeWebView?.reload()
+            })
+
             addView(makeButton("HOME") {
-                webView.loadUrl("https://www.google.com")
+                activeWebView?.loadUrl(homeUrl)
             })
         }
 
-        webView = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.loadsImagesAutomatically = true
-            settings.javaScriptCanOpenWindowsAutomatically = false
-            settings.setSupportMultipleWindows(false)
+        webContainer = FrameLayout(this)
 
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, url: String) {
-                    addressBar.setText(url)
-                    pageTitle.text = view.title ?: url
-                }
-            }
+        root.addView(header)
+        root.addView(addressRow)
+        root.addView(tabControls)
+        root.addView(tabCount)
+        root.addView(progressBar)
+        root.addView(pageTitle)
+        root.addView(navigation)
 
-            webChromeClient = object : WebChromeClient() {
-                override fun onProgressChanged(view: WebView, newProgress: Int) {
-                    progressBar.progress = newProgress
-                    progressBar.visibility =
-                        if (newProgress < 100) View.VISIBLE else View.GONE
-                }
+        root.addView(
+            webContainer,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
 
-                override fun onReceivedTitle(view: WebView, title: String) {
-                    pageTitle.text = title
-                }
-            }
-        }
+        setContentView(root)
 
         addressBar.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO) {
                 loadAddress()
                 true
-            } else false
+            } else {
+                false
+            }
         }
 
-        root.addView(header)
-        root.addView(addressRow)
-        root.addView(progressBar)
-        root.addView(pageTitle)
-        root.addView(navigation)
-        root.addView(webView, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-
-        setContentView(root)
-
-        webView.loadUrl("https://www.google.com")
+        createTab(homeUrl)
     }
 
-    private fun makeButton(label: String, action: () -> Unit): Button {
+    private fun makeButton(
+        label: String,
+        action: () -> Unit
+    ): Button {
         return Button(this).apply {
             text = label
-            textSize = 11f
+            textSize = 10f
             setOnClickListener { action() }
         }
     }
 
+    private fun createTab(url: String = "about:blank") {
+        val browser = WebView(this)
+
+        browser.settings.javaScriptEnabled = true
+        browser.settings.domStorageEnabled = true
+        browser.settings.loadsImagesAutomatically = true
+        browser.settings.javaScriptCanOpenWindowsAutomatically = false
+        browser.settings.setSupportMultipleWindows(false)
+
+        browser.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                val index = tabs.indexOfFirst {
+                    it.webView === view
+                }
+
+                if (index >= 0) {
+                    tabs[index].title =
+                        view.title?.takeIf { it.isNotBlank() } ?: url
+                }
+
+                if (view === activeWebView) {
+                    addressBar.setText(url)
+                    pageTitle.text = view.title ?: url
+                    updateTabCount()
+                }
+            }
+        }
+
+        browser.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(
+                view: WebView,
+                newProgress: Int
+            ) {
+                if (view === activeWebView) {
+                    progressBar.progress = newProgress
+                    progressBar.visibility =
+                        if (newProgress < 100) View.VISIBLE
+                        else View.GONE
+                }
+            }
+
+            override fun onReceivedTitle(
+                view: WebView,
+                title: String
+            ) {
+                val index = tabs.indexOfFirst {
+                    it.webView === view
+                }
+
+                if (index >= 0) {
+                    tabs[index].title = title
+                }
+
+                if (view === activeWebView) {
+                    pageTitle.text = title
+                }
+            }
+        }
+
+        browser.setBackgroundColor(Color.WHITE)
+
+        tabs.add(BrowserTab(browser))
+        webContainer.addView(
+            browser,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        switchTab(tabs.lastIndex)
+
+        if (url != "about:blank") {
+            browser.loadUrl(url)
+        }
+
+        updateTabCount()
+    }
+
+    private fun switchTab(index: Int) {
+        if (index !in tabs.indices) return
+
+        activeIndex = index
+
+        tabs.forEachIndexed { i, tab ->
+            tab.webView.visibility =
+                if (i == activeIndex) View.VISIBLE else View.GONE
+        }
+
+        val current = tabs[activeIndex].webView
+
+        addressBar.setText(
+            if (current.url == "about:blank") ""
+            else current.url ?: ""
+        )
+
+        pageTitle.text =
+            current.title ?: "New Tab"
+
+        progressBar.visibility = View.GONE
+
+        updateTabCount()
+    }
+
+    private fun showTabs() {
+        if (tabs.isEmpty()) return
+
+        val labels = tabs.mapIndexed { index, tab ->
+            val title = tab.title.take(35)
+            "${index + 1}. $title"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Open Tabs (${tabs.size})")
+            .setItems(labels) { _, which ->
+                switchTab(which)
+            }
+            .setNegativeButton("CANCEL", null)
+            .show()
+    }
+
+    private fun closeCurrentTab() {
+        if (tabs.isEmpty()) return
+
+        val removed = tabs.removeAt(activeIndex)
+
+        webContainer.removeView(removed.webView)
+        removed.webView.stopLoading()
+        removed.webView.destroy()
+
+        if (tabs.isEmpty()) {
+            activeIndex = 0
+            createTab(homeUrl)
+            return
+        }
+
+        if (activeIndex >= tabs.size) {
+            activeIndex = tabs.lastIndex
+        }
+
+        switchTab(activeIndex)
+        updateTabCount()
+    }
+
+    private fun updateTabCount() {
+        if (::tabCount.isInitialized) {
+            tabCount.text = "Tabs: ${tabs.size}"
+        }
+    }
+
     private fun loadAddress() {
-        var input = addressBar.text.toString().trim()
+        val input = addressBar.text.toString().trim()
         if (input.isEmpty()) return
 
         val url = when {
-            input.startsWith("https://") || input.startsWith("http://") -> input
-            input.contains(" ") -> "https://www.google.com/search?q=" +
-                java.net.URLEncoder.encode(input, "UTF-8")
-            input.contains(".") -> "https://$input"
-            else -> "https://www.google.com/search?q=" +
-                java.net.URLEncoder.encode(input, "UTF-8")
+            input.startsWith("https://") ||
+                input.startsWith("http://") -> input
+
+            input.contains(" ") ||
+                !input.contains(".") ->
+                "https://www.google.com/search?q=" +
+                    URLEncoder.encode(input, "UTF-8")
+
+            else -> "https://$input"
         }
 
-        webView.loadUrl(url)
+        activeWebView?.loadUrl(url)
     }
 
     @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
+        val browser = activeWebView
+
+        if (browser != null && browser.canGoBack()) {
+            browser.goBack()
         } else {
             super.onBackPressed()
         }
     }
 
     override fun onDestroy() {
-        if (::webView.isInitialized) {
-            webView.stopLoading()
-            webView.destroy()
+        tabs.forEach {
+            it.webView.stopLoading()
+            it.webView.destroy()
         }
+
+        tabs.clear()
         super.onDestroy()
     }
 }
