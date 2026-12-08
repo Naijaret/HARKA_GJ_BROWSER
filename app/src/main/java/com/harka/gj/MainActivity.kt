@@ -46,7 +46,7 @@ class MainActivity : Activity() {
         addressBar = EditText(this).apply {
             hint = "Search or enter website address"
             textSize = 15f
-            singleLine = true
+            isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_GO
             setPadding(14, 10, 14, 10)
             setBackgroundColor(Color.WHITE)
